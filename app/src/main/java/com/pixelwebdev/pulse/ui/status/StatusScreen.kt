@@ -80,7 +80,6 @@ data class StatusUi(
     val sampleCount: Int = 0,
     val driveEnabled: Boolean = true,
     val driveConfigured: Boolean = false,
-    val driveFolder: String = DriveUpload.DEFAULT_FOLDER,
     val driveLastSyncMs: Long = 0L,
     val driveLastStatus: String = "",
     val nasEnabled: Boolean = false,
@@ -129,7 +128,6 @@ class StatusViewModel(private val graph: AppGraph) : ViewModel() {
             sampleCount = sampleCount,
             driveEnabled = settings.driveEnabled,
             driveConfigured = settings.driveUrl.isNotBlank() && hasToken,
-            driveFolder = DriveUpload.folderName(settings.driveFolder),
             driveLastSyncMs = settings.driveLastSyncMs,
             driveLastStatus = settings.driveLastStatus,
             nasEnabled = settings.nasEnabled,
@@ -375,7 +373,7 @@ private fun SyncCard(state: StatusUi, onRetry: () -> Unit) {
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text("Google Drive", color = PulsePalette.text, fontFamily = InterFont, fontWeight = FontWeight.Medium, fontSize = 15.sp)
-                Text("Folder: ${state.driveFolder}", color = PulsePalette.textSecondary, fontFamily = InterFont, fontSize = 13.sp)
+                Text("Folder: PULSE", color = PulsePalette.textSecondary, fontFamily = InterFont, fontSize = 13.sp)
             }
             Text(
                 pill,

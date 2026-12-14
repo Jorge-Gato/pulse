@@ -60,9 +60,18 @@ object DriveUpload {
         val host = uri.host?.lowercase(Locale.US) ?: return "Web app URL is not valid"
         val allowed = host == "script.google.com" || host == "script.googleusercontent.com"
         if (!allowed) return "Web app URL must be a Google Apps Script address"
-        if (uri.path.isNullOrBlank() || uri.path == "/") return "Web app URL is not valid"
+        val path = uri.path
+        if (path.isNullOrBlank() || path == "/") return "Web app URL is not valid"
+        val webApp = path.startsWith("/macros/s/")
+        val echo = host == "script.googleusercontent.com" && path.startsWith("/macros/echo")
+        if (!webApp && !echo) return "Web app URL is not valid"
         return null
     }
+
+    /** Pasted URL and token. Spaces from the share sheet or a password manager are dropped. */
+    fun storedUrl(raw: String): String = raw.trim()
+
+    fun storedToken(raw: String): String = raw.trim()
 
     fun fileNameError(name: String): String? =
         if (FILE_NAME.matches(name)) null else "File name was rejected"

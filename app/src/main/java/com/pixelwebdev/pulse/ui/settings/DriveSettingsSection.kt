@@ -33,7 +33,6 @@ import java.time.format.DateTimeFormatter
 fun DriveSettingsSection(
     enabled: Boolean,
     url: String,
-    folder: String,
     token: String,
     tokenSaved: Boolean,
     lastSyncMs: Long,
@@ -42,7 +41,6 @@ fun DriveSettingsSection(
     testing: Boolean,
     onEnabled: (Boolean) -> Unit,
     onUrl: (String) -> Unit,
-    onFolder: (String) -> Unit,
     onToken: (String) -> Unit,
     onTokenCommit: () -> Unit,
     onForgetToken: () -> Unit,
@@ -58,14 +56,18 @@ fun DriveSettingsSection(
         )
         Spacer(Modifier.height(4.dp))
         Text(
-            "Uploads each day's CSV to a folder in your Google Drive, on Wi-Fi or cellular. No export step. Today's file is replaced. The copy on this phone stays where it is.",
+            "Uploads each day's CSV to your Google Drive, on Wi-Fi or cellular. No export step. Today's file is replaced. The copy on this phone stays where it is.",
+            color = PulsePalette.muted,
+            fontSize = 13.sp,
+        )
+        Spacer(Modifier.height(8.dp))
+        Text(
+            "Folder: PULSE. The script writes a folder you own with that name. To pin a different folder, set the PULSE_FOLDER_ID script property. The phone does not choose it.",
             color = PulsePalette.muted,
             fontSize = 13.sp,
         )
         Spacer(Modifier.height(8.dp))
         DriveField("Web app URL", url, onUrl)
-        Spacer(Modifier.height(8.dp))
-        DriveField("Folder", folder, onFolder, placeholder = "PULSE")
         Spacer(Modifier.height(8.dp))
         DriveField(
             label = "Token",

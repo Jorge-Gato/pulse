@@ -109,8 +109,6 @@ class SettingsViewModel(private val graph: AppGraph) : ViewModel() {
         private set
     var driveUrl by mutableStateOf("")
         private set
-    var driveFolder by mutableStateOf(DriveUpload.DEFAULT_FOLDER)
-        private set
     var driveToken by mutableStateOf("")
         private set
     var driveTokenSaved by mutableStateOf(false)
@@ -123,7 +121,6 @@ class SettingsViewModel(private val graph: AppGraph) : ViewModel() {
     private var nasShareEdited = false
     private var nasFolderEdited = false
     private var driveUrlEdited = false
-    private var driveFolderEdited = false
 
     val ui: StateFlow<SettingsUi> = graph.settings.settings
         .map { settings ->
@@ -184,7 +181,6 @@ class SettingsViewModel(private val graph: AppGraph) : ViewModel() {
             if (!nasShareEdited) nasShare = prefs.nasShare
             if (!nasFolderEdited) nasFolder = prefs.nasFolder
             if (!driveUrlEdited) driveUrl = prefs.driveUrl
-            if (!driveFolderEdited) driveFolder = prefs.driveFolder
         }
         runCatching {
             val (username, domain) = graph.nasCredentials.readIdentity()
@@ -292,18 +288,13 @@ class SettingsViewModel(private val graph: AppGraph) : ViewModel() {
     }
 
     fun changeDriveUrl(value: String) {
+        val trimmed = DriveUpload.storedUrl(value)
         driveUrlEdited = true
-        driveUrl = value
+        driveUrl = trimmed
         viewModelScope.launch {
-            graph.settings.setDriveUrl(value)
+            graph.settings.setDriveUrl(trimmed)
             graph.driveScheduler.ensureScheduled()
         }
-    }
-
-    fun changeDriveFolder(value: String) {
-        driveFolderEdited = true
-        driveFolder = value
-        viewModelScope.launch { graph.settings.setDriveFolder(value) }
     }
 
     fun changeDriveToken(value: String) {
@@ -311,7 +302,7 @@ class SettingsViewModel(private val graph: AppGraph) : ViewModel() {
     }
 
     fun commitDriveToken() {
-        val draft = driveToken
+        val draft = DriveUpload.storedToken(driveToken)
         driveToken = ""
         if (draft.isEmpty()) return
         graph.driveTokens.write(draft)
@@ -443,7 +434,6 @@ fun SettingsRoute(graph: AppGraph, onOpenStatus: () -> Unit) {
             DriveSettingsSection(
                 enabled = state.driveEnabled,
                 url = viewModel.driveUrl,
-                folder = viewModel.driveFolder,
                 token = viewModel.driveToken,
                 tokenSaved = viewModel.driveTokenSaved,
                 lastSyncMs = state.driveLastSyncMs,
@@ -452,7 +442,6 @@ fun SettingsRoute(graph: AppGraph, onOpenStatus: () -> Unit) {
                 testing = viewModel.driveTesting,
                 onEnabled = viewModel::setDriveEnabled,
                 onUrl = viewModel::changeDriveUrl,
-                onFolder = viewModel::changeDriveFolder,
                 onToken = viewModel::changeDriveToken,
                 onTokenCommit = viewModel::commitDriveToken,
                 onForgetToken = viewModel::forgetDriveToken,

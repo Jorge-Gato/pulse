@@ -110,12 +110,12 @@ RR intervals are recorded when the strap sets the RR flag in the measurement pac
 The phone does not sign in with Google. You deploy `docs/drive-upload/Code.gs` as a web app from the Google account that should own the files.
 
 1. Open [script.google.com](https://script.google.com) as that account. New project, paste `Code.gs`, save.
-2. Project Settings → Script properties → add `PULSE_TOKEN` with a long random value. Leave that value out of git.
+2. Project Settings → Script properties → add `PULSE_TOKEN`. The value must be 32 or more random characters from a password manager. Leave that value out of git. Optional: `PULSE_FOLDER_ID`, the id of a folder that same account already owns. If you leave it unset, the script uses a folder named `PULSE` that you own, or creates one. A folder someone else shared is not used.
 3. Deploy → New deployment → Web app. Execute as **Me**. Who has access: **Anyone**. Copy the URL that ends in `/exec`.
-4. On the phone, Settings → Google Drive. Paste the URL, set the folder (the default is `PULSE`), paste the token, and tap **Test connection**.
+4. On the phone, Settings → Google Drive. Paste the URL and the token, and tap **Test connection**. The phone does not choose the folder.
 5. **Upload to Google Drive** is on by default once those are saved. **Strap & sync status** shows the last result. **Retry upload** runs it now.
 
-The script creates the folder in your Drive (or reuses one with that name) and updates `pulse-YYYY-MM-DD.csv` in place. Anyone who has the URL still needs the token. After you change the script, deploy a new version.
+The script updates `pulse-YYYY-MM-DD.csv` in place. Anyone who has the URL still needs the token. Eight wrong tokens in 15 minutes are ignored until that window passes. After you change the script, deploy a new version.
 
 ## Build from source
 

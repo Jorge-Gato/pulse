@@ -16,12 +16,12 @@ class DriveSync(
 ) {
     suspend fun test(): String {
         val prefs = settings.current()
-        val problem = configError(prefs.driveUrl, prefs.driveFolder, tokens.read())
+        val token = DriveUpload.storedToken(tokens.read())
+        val problem = configError(prefs.driveUrl, token)
         if (problem != null) return problem
-        val folder = DriveUpload.folderName(prefs.driveFolder)
-        val body = DriveUpload.payload(tokens.read(), folder, name = null, csv = null, probe = true)
+        val body = DriveUpload.payload(token, DriveUpload.DEFAULT_FOLDER, name = null, csv = null, probe = true)
         return try {
-            val result = transport.post(prefs.driveUrl.trim(), body)
+            val result = transport.post(DriveUpload.storedUrl(prefs.driveUrl), body)
             interpret(result, probe = true).message
         } catch (error: DriveTransportException) {
             error.message ?: "Could not reach Google Drive"
@@ -38,13 +38,12 @@ class DriveSync(
         val prefs = settings.current()
         if (!prefs.driveEnabled) return
         flush()
-        val token = tokens.read()
-        val problem = configError(prefs.driveUrl, prefs.driveFolder, token)
+        val token = DriveUpload.storedToken(tokens.read())
+        val problem = configError(prefs.driveUrl, token)
         if (problem != null) {
             settings.setDriveStatus(0L, problem)
             return
         }
-        val folder = DriveUpload.folderName(prefs.driveFolder)
         val withData = database.daily().days().mapNotNull { runCatching { LocalDate.parse(it) }.getOrNull() }
         val uploaded = prefs.driveUploadedDays.mapNotNull { runCatching { LocalDate.parse(it) }.getOrNull() }.toSet()
         var due = DriveUpload.daysToUpload(today, withData, uploaded)
@@ -58,7 +57,7 @@ class DriveSync(
             }
             return
         }
-        val url = prefs.driveUrl.trim()
+        val url = DriveUpload.storedUrl(prefs.driveUrl)
         val age = prefs.age
         var completed = uploaded
         try {
@@ -70,7 +69,7 @@ class DriveSync(
                     return
                 }
                 val csv = dailyExport.renderDay(day, age)
-                val body = DriveUpload.payload(token, folder, name, csv, probe = false)
+                val body = DriveUpload.payload(token, DriveUpload.DEFAULT_FOLDER, name, csv, probe = false)
                 val result = transport.post(url, body)
                 val outcome = interpret(result, probe = false)
                 if (!outcome.ok) {
@@ -95,9 +94,8 @@ class DriveSync(
         }
     }
 
-    private fun configError(url: String, folder: String, token: String): String? {
+    private fun configError(url: String, token: String): String? {
         DriveUpload.urlError(url)?.let { return it }
-        DriveUpload.folderError(folder)?.let { return it }
         if (token.isBlank()) return "Add the web app URL and token"
         return null
     }

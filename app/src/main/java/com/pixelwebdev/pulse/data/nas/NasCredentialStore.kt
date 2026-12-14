@@ -65,32 +65,33 @@ class NasCredentialStore(context: Context) {
     }
 
     private fun migrateLegacy() {
-        if (prefs.getBoolean(MIGRATED, false)) {
-            deleteLegacyMasterKey()
+        if (prefs.getBoolean(MIGRATED, false)) return
+        val legacyFile = File(appContext.applicationInfo.dataDir, "shared_prefs/$LEGACY.xml")
+        if (!legacyFile.exists()) {
+            prefs.edit().putBoolean(MIGRATED, true).apply()
             return
         }
-        val legacyFile = File(appContext.applicationInfo.dataDir, "shared_prefs/$LEGACY.xml")
-        if (legacyFile.exists()) {
-            runCatching {
-                val key = MasterKey.Builder(appContext)
-                    .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
-                    .build()
-                val legacy = EncryptedSharedPreferences.create(
-                    appContext,
-                    LEGACY,
-                    key,
-                    EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-                    EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
-                )
-                val editor = prefs.edit()
-                putEncrypted(editor, USER, legacy.getString("u", "").orEmpty())
-                putEncrypted(editor, PASS, legacy.getString("p", "").orEmpty())
-                putEncrypted(editor, DOMAIN, legacy.getString("d", "").orEmpty())
-                editor.apply()
-                legacy.edit().clear().apply()
-            }
-            appContext.deleteSharedPreferences(LEGACY)
-        }
+        val copied = runCatching {
+            val key = MasterKey.Builder(appContext)
+                .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
+                .build()
+            val legacy = EncryptedSharedPreferences.create(
+                appContext,
+                LEGACY,
+                key,
+                EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+                EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
+            )
+            val editor = prefs.edit()
+            putEncrypted(editor, USER, legacy.getString("u", "").orEmpty())
+            putEncrypted(editor, PASS, legacy.getString("p", "").orEmpty())
+            putEncrypted(editor, DOMAIN, legacy.getString("d", "").orEmpty())
+            editor.apply()
+            legacy.edit().clear().apply()
+            true
+        }.getOrDefault(false)
+        if (!copied) return
+        appContext.deleteSharedPreferences(LEGACY)
         prefs.edit().putBoolean(MIGRATED, true).apply()
         deleteLegacyMasterKey()
     }
