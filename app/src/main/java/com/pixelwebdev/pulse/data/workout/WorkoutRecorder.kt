@@ -67,9 +67,10 @@ class WorkoutRecorder(
     private var accumulator = SessionAccumulator(maxHr)
     private val timer = ActiveTimer()
     private var lastSampleAt = 0L
-    private var samplesSinceSave = 0
+    private val pendingSamples = ArrayList<SampleEntity>()
     private var ticker: Job? = null
     private var collectJob: Job? = null
+    private var flushJob: Job? = null
 
     fun start() {
         if (collectJob != null) return
@@ -77,6 +78,12 @@ class WorkoutRecorder(
             monitor.state.collect { state ->
                 val reading = state.reading ?: return@collect
                 onReading(reading)
+            }
+        }
+        flushJob = scope.launch {
+            while (isActive) {
+                delay(FLUSH_MS)
+                mutex.withLock { flushLocked(System.currentTimeMillis()) }
             }
         }
     }
@@ -100,6 +107,7 @@ class WorkoutRecorder(
             accumulator.pause(now)
             timer.pause(now)
             phase = WorkoutPhase.Paused
+            flushLocked(now)
             persist(now, "paused")
             publish(now)
         }
@@ -157,21 +165,25 @@ class WorkoutRecorder(
             accumulator.onSample(reading.timestampMs, reading.bpm, reading.rrMs)
             val id = sessionId ?: return
             val zone = ZoneMath.zoneFor(reading.bpm, maxHr)
-            dao.insertSample(
-                SampleEntity(
-                    sessionId = id,
-                    timestamp = reading.timestampMs,
-                    bpm = reading.bpm,
-                    zone = zone.name,
-                    rr = RrCodec.encode(reading.rrMs),
-                ),
+            pendingSamples += SampleEntity(
+                sessionId = id,
+                timestamp = reading.timestampMs,
+                bpm = reading.bpm,
+                zone = zone.name,
+                rr = RrCodec.encode(reading.rrMs),
             )
-            samplesSinceSave += 1
-            if (samplesSinceSave >= 5) {
-                samplesSinceSave = 0
-                persist(reading.timestampMs, "running")
-            }
             publish(reading.timestampMs)
+        }
+    }
+
+    private suspend fun flushLocked(now: Long) {
+        if (pendingSamples.isEmpty()) return
+        val batch = pendingSamples.toList()
+        pendingSamples.clear()
+        dao.insertSamples(batch)
+        if (phase != WorkoutPhase.Idle) {
+            val state = if (phase == WorkoutPhase.Paused) "paused" else "running"
+            persist(now, state)
         }
     }
 
@@ -186,7 +198,7 @@ class WorkoutRecorder(
         startedAt = now
         phase = WorkoutPhase.Running
         lastSampleAt = 0L
-        samplesSinceSave = 0
+        pendingSamples.clear()
         val monitorState = monitor.state.value
         val id = dao.insertSession(
             SessionEntity(
@@ -205,7 +217,7 @@ class WorkoutRecorder(
                 cardioMs = 0L,
                 peakMs = 0L,
                 sampleCount = 0,
-                source = if (monitorState.simulator) "simulator" else "ble",
+                source = "ble",
                 deviceName = monitorState.deviceName,
                 deviceAddress = monitorState.deviceAddress,
                 state = "running",
@@ -241,6 +253,7 @@ class WorkoutRecorder(
 
     private suspend fun finishLocked(now: Long) {
         if (phase == WorkoutPhase.Idle) return
+        flushLocked(now)
         if (phase == WorkoutPhase.Running) {
             accumulator.pause(now)
             timer.pause(now)
@@ -304,7 +317,7 @@ class WorkoutRecorder(
         if (ticker?.isActive == true) return
         ticker = scope.launch {
             while (isActive) {
-                delay(250)
+                delay(1_000)
                 mutex.withLock {
                     if (phase == WorkoutPhase.Idle) return@withLock
                     publish(System.currentTimeMillis())
@@ -320,5 +333,9 @@ class WorkoutRecorder(
             in 11..16 -> "Afternoon workout"
             else -> "Evening workout"
         }
+    }
+
+    private companion object {
+        const val FLUSH_MS = 45_000L
     }
 }

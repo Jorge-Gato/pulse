@@ -22,3 +22,4 @@
 -keep class com.pixelwebdev.pulse.data.nas.NasUploadWorker { *; }
 -keep class com.pixelwebdev.pulse.data.nas.NasBootReceiver { *; }
 -keep class com.pixelwebdev.pulse.data.export.DailyCsvExportWorker { *; }
+-keep class com.pixelwebdev.pulse.data.drive.DriveUploadWorker { *; }

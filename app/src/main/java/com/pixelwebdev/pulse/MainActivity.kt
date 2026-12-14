@@ -14,7 +14,6 @@ import com.pixelwebdev.pulse.domain.CaptureNames
 import com.pixelwebdev.pulse.ui.nav.PulseRoot
 import com.pixelwebdev.pulse.ui.theme.PulseTheme
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import java.io.File
 
 class MainActivity : ComponentActivity() {
@@ -31,12 +30,6 @@ class MainActivity : ComponentActivity() {
             // rendering lets the debug capture draw the Compose tree into a bitmap.
             window.setFlags(0, WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED)
         }
-        if (debugLaunch.simulate || debugLaunch.seed) {
-            runBlocking {
-                if (debugLaunch.simulate) graph.settings.setSimulator(true)
-                if (debugLaunch.seed) graph.seeder.seed()
-            }
-        }
         lifecycleScope.launch { graph.recorder.finalizeAbandoned() }
         setContent {
             PulseTheme {
@@ -50,8 +43,6 @@ class MainActivity : ComponentActivity() {
         val requested = intent.getStringExtra(EXTRA_SCREEN) ?: "live"
         val screen = if (requested in SCREENS) requested else "live"
         return DebugLaunch(
-            simulate = intent.getBooleanExtra(EXTRA_SIMULATE, false),
-            seed = intent.getBooleanExtra(EXTRA_SEED, false),
             screen = screen,
             capture = CaptureNames.safe(intent.getStringExtra(EXTRA_CAPTURE)),
         )
@@ -73,8 +64,6 @@ class MainActivity : ComponentActivity() {
     }
 
     companion object {
-        const val EXTRA_SIMULATE = "simulate"
-        const val EXTRA_SEED = "seed"
         const val EXTRA_SCREEN = "screen"
         const val EXTRA_CAPTURE = "capture"
         private const val TAG = "Pulse"
@@ -83,8 +72,6 @@ class MainActivity : ComponentActivity() {
 }
 
 private data class DebugLaunch(
-    val simulate: Boolean = false,
-    val seed: Boolean = false,
     val screen: String = "live",
     val capture: String? = null,
 )

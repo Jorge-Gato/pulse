@@ -44,7 +44,6 @@ data class LiveUiState(
     val statusMessage: String? = null,
     val deviceName: String? = null,
     val batteryPercent: Int? = null,
-    val simulator: Boolean = false,
     val bluetoothAvailable: Boolean = true,
     val bluetoothEnabled: Boolean = false,
     val needsBlePermission: Boolean = false,
@@ -103,12 +102,10 @@ class LiveViewModel(private val graph: AppGraph) : ViewModel() {
                     statusMessage = monitor.statusMessage,
                     deviceName = monitor.deviceName,
                     batteryPercent = monitor.batteryPercent,
-                    simulator = monitor.simulator,
                     bluetoothAvailable = monitor.bluetoothAvailable,
                     bluetoothEnabled = monitor.bluetoothEnabled,
-                    needsBlePermission = !monitor.simulator && !monitor.permissionsGranted,
-                    needsLocation = !monitor.simulator &&
-                        monitor.permissionsGranted &&
+                    needsBlePermission = !monitor.permissionsGranted,
+                    needsLocation = monitor.permissionsGranted &&
                         !BlePermissions.locationReadyForScan(graph.appContext),
                     reduceMotion = settings.reduceMotion,
                     allDay = settings.allDay,

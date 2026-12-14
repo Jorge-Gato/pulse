@@ -153,6 +153,12 @@ class HeartRateParserTest {
     }
 
     @Test
+    fun zeroBpmIsRejected() {
+        assertNull(HeartRateParser.parse(byteArrayOf(0x00, 0)))
+        assertNull(HeartRateParser.parse(byteArrayOf(0x01, 0x00, 0x00)))
+    }
+
+    @Test
     fun bpmAboveTheSaneRangeIsClamped() {
         // 1000 = 0x03E8, little-endian. Above MAX_BPM.
         val measurement = HeartRateParser.parse(byteArrayOf(0x01, 0xE8.toByte(), 0x03))

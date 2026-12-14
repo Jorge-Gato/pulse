@@ -35,6 +35,7 @@ sealed interface BleEvent {
         val timestampMs: Long,
     ) : BleEvent
     data class Battery(val percent: Int) : BleEvent
+    data class Rssi(val rssi: Int) : BleEvent
     data class Failed(val message: String) : BleEvent
 }
 
@@ -55,8 +56,12 @@ class PolarBleClient(
     private var wantsConnection = false
     private var targetAddress: String? = null
     private var targetName: String? = null
-    private var reconnectAttempt = 0
     private var connectGeneration = 0
+    private var directAttempts = 0
+    private var passiveConnect = false
+    private var lastPassiveAt = 0L
+    private var screenOn = true
+    private var rssiTickerPosted = false
     private val descriptorQueue: ArrayDeque<Pair<BluetoothGattDescriptor, ByteArray>> = ArrayDeque()
 
     fun adapter(): BluetoothAdapter? = bluetoothManager?.adapter
@@ -76,8 +81,21 @@ class PolarBleClient(
             wantsConnection = true
             targetAddress = address
             targetName = name
-            reconnectAttempt = 0
+            directAttempts = 1
+            passiveConnect = false
             connectOnThread(address, name, autoConnect = false)
+        }
+    }
+
+    /** Screen on uses balanced. Screen off uses low power. Re-applied on the live connection. */
+    fun setScreenOn(on: Boolean) {
+        handler.post {
+            val changed = screenOn != on
+            screenOn = on
+            if (gatt != null) {
+                applyIdlePriority()
+                if (on && changed) readRssiNow()
+            }
         }
     }
 
@@ -85,6 +103,8 @@ class PolarBleClient(
         handler.post {
             wantsConnection = false
             targetAddress = null
+            passiveConnect = false
+            directAttempts = 0
             connectGeneration += 1
             stopScanOnThread(emit = false)
             closeGatt()
@@ -149,7 +169,6 @@ class PolarBleClient(
         val adapter = adapter()
         if (adapter == null || !adapter.isEnabled) {
             onEvent(BleEvent.Failed("Turn Bluetooth on to connect."))
-            scheduleReconnect()
             return
         }
         stopScanOnThread(emit = false)
@@ -162,7 +181,9 @@ class PolarBleClient(
         }
         onEvent(BleEvent.Connecting(name ?: safeName(device), address))
         val generation = ++connectGeneration
-        handler.postDelayed({ onConnectTimeout(generation) }, CONNECT_TIMEOUT_MS)
+        if (!autoConnect) {
+            handler.postDelayed({ onConnectTimeout(generation) }, CONNECT_TIMEOUT_MS)
+        }
         try {
             gatt = device.connectGatt(
                 appContext,
@@ -187,16 +208,39 @@ class PolarBleClient(
         scheduleReconnect()
     }
 
+    /**
+     * A few direct connects with backoff, then one autoConnect and no app timeout.
+     * autoConnect stays with the Bluetooth stack instead of waking the app every 15 seconds.
+     * A passive client that dies is opened again, but not faster than every 30 seconds.
+     */
     private fun scheduleReconnect() {
         if (!wantsConnection) return
         val address = targetAddress ?: return
-        val delayMs = (1_000L shl reconnectAttempt.coerceAtMost(4)).coerceAtMost(15_000L)
-        reconnectAttempt += 1
-        val generation = connectGeneration
+        if (passiveConnect) {
+            val now = android.os.SystemClock.elapsedRealtime()
+            val wait = (PASSIVE_RETRY_MS - (now - lastPassiveAt)).coerceAtLeast(0L)
+            lastPassiveAt = now + wait
+            onEvent(BleEvent.Disconnected(willRetry = true))
+            handler.postDelayed({
+                if (wantsConnection) connectOnThread(address, targetName, autoConnect = true)
+            }, wait)
+            return
+        }
+        if (directAttempts >= MAX_DIRECT_ATTEMPTS) {
+            passiveConnect = true
+            lastPassiveAt = android.os.SystemClock.elapsedRealtime()
+            onEvent(BleEvent.Disconnected(willRetry = true))
+            handler.post {
+                if (wantsConnection) connectOnThread(address, targetName, autoConnect = true)
+            }
+            return
+        }
+        val delayMs = 1_000L shl (directAttempts - 1).coerceAtLeast(0).coerceAtMost(3)
+        directAttempts += 1
         onEvent(BleEvent.Disconnected(willRetry = true))
         handler.postDelayed({
-            if (wantsConnection && generation == connectGeneration) {
-                connectOnThread(address, targetName, autoConnect = reconnectAttempt >= 3)
+            if (wantsConnection && !passiveConnect) {
+                connectOnThread(address, targetName, autoConnect = false)
             }
         }, delayMs)
     }
@@ -228,7 +272,8 @@ class PolarBleClient(
     private val gattCallback = object : BluetoothGattCallback() {
         @SuppressLint("MissingPermission")
         override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
-            if (gatt != this@PolarBleClient.gatt && this@PolarBleClient.gatt != null) return
+            // A callback for a client closeGatt already dropped is the self-caused disconnect. Ignore it.
+            if (gatt != this@PolarBleClient.gatt) return
             when (newState) {
                 BluetoothProfile.STATE_CONNECTED -> {
                     if (status != BluetoothGatt.GATT_SUCCESS) {
@@ -237,7 +282,8 @@ class PolarBleClient(
                         scheduleReconnect()
                         return
                     }
-                    reconnectAttempt = 0
+                    directAttempts = 0
+                    passiveConnect = false
                     connectGeneration += 1
                     onEvent(BleEvent.Connected(targetName ?: safeName(gatt.device), gatt.device.address))
                     try {
@@ -325,6 +371,12 @@ class PolarBleClient(
                 handleValue(characteristic, characteristic.value ?: return)
             }
         }
+
+        override fun onReadRemoteRssi(gatt: BluetoothGatt, rssi: Int, status: Int) {
+            if (status == BluetoothGatt.GATT_SUCCESS && gatt == this@PolarBleClient.gatt) {
+                onEvent(BleEvent.Rssi(rssi))
+            }
+        }
     }
 
     @SuppressLint("MissingPermission")
@@ -351,7 +403,9 @@ class PolarBleClient(
     private fun writeNextDescriptor(gatt: BluetoothGatt) {
         val next = descriptorQueue.firstOrNull()
         if (next == null) {
+            applyIdlePriority()
             readBattery(gatt)
+            readRssiNow()
             return
         }
         val (descriptor, value) = next
@@ -371,6 +425,41 @@ class PolarBleClient(
         } catch (error: SecurityException) {
             onEvent(BleEvent.Failed("Bluetooth permission was revoked."))
         }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun applyIdlePriority() {
+        val current = gatt ?: return
+        val priority = if (screenOn) {
+            BluetoothGatt.CONNECTION_PRIORITY_BALANCED
+        } else {
+            BluetoothGatt.CONNECTION_PRIORITY_LOW_POWER
+        }
+        try {
+            current.requestConnectionPriority(priority)
+        } catch (error: SecurityException) {
+            Log.w(TAG, "connection priority denied", error)
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun readRssiNow() {
+        val current = gatt ?: return
+        if (!screenOn) return
+        try {
+            current.readRemoteRssi()
+        } catch (error: SecurityException) {
+            Log.w(TAG, "rssi read denied", error)
+        }
+        if (!rssiTickerPosted) {
+            rssiTickerPosted = true
+            handler.postDelayed(rssiRunnable, RSSI_INTERVAL_MS)
+        }
+    }
+
+    private val rssiRunnable = Runnable {
+        rssiTickerPosted = false
+        if (gatt != null && screenOn) readRssiNow()
     }
 
     @SuppressLint("MissingPermission")
@@ -408,5 +497,8 @@ class PolarBleClient(
     companion object {
         private const val TAG = "PulseBle"
         private const val CONNECT_TIMEOUT_MS = 15_000L
+        private const val MAX_DIRECT_ATTEMPTS = 3
+        private const val PASSIVE_RETRY_MS = 30_000L
+        private const val RSSI_INTERVAL_MS = 30_000L
     }
 }

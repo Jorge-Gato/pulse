@@ -54,6 +54,15 @@ class NasUploadTest {
     }
 
     @Test
+    fun hourlySyncSkipsTheOpenDay() {
+        val data = (1..4).map { LocalDate.of(2026, 12, it) }
+        assertEquals(
+            listOf(LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 2), LocalDate.of(2026, 12, 3)),
+            NasUpload.daysToUpload(today, data, emptySet(), includeOpenDay = false),
+        )
+    }
+
+    @Test
     fun todayIsUploadedAgainEvenIfItWasRecordedByMistake() {
         val data = listOf(LocalDate.of(2026, 12, 3), today)
         val due = NasUpload.daysToUpload(today, data, setOf(LocalDate.of(2026, 12, 3), today))

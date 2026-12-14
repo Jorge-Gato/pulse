@@ -8,9 +8,16 @@ object CsvSafety {
     fun field(raw: String): String {
         val singleLine = raw.replace(Regex("[\r\n]+"), " ")
         val first = singleLine.firstOrNull()
-        val guarded = if (first != null && first in FORMULA) "'$singleLine" else singleLine
+        val guarded = when {
+            NUMERIC.matches(singleLine) -> singleLine
+            first != null && first in FORMULA -> "'$singleLine"
+            else -> singleLine
+        }
         return "\"" + guarded.replace("\"", "\"\"") + "\""
     }
 
     private val FORMULA = charArrayOf('=', '+', '-', '@', '\t')
+
+    /** A whole cell that is only a number is not a formula, even with a leading sign. */
+    private val NUMERIC = Regex("""[+-]?\d+(\.\d+)?""")
 }

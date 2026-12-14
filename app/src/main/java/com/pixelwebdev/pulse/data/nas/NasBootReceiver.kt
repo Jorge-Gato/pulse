@@ -12,5 +12,6 @@ class NasBootReceiver : BroadcastReceiver() {
         val graph = (context.applicationContext as PulseApp).graph
         graph.exportScheduler.ensureScheduled()
         graph.nasScheduler.ensureScheduled()
+        graph.driveScheduler.ensureScheduled()
     }
 }

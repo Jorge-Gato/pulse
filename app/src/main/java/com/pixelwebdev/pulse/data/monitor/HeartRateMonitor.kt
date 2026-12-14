@@ -13,7 +13,6 @@ import com.pixelwebdev.pulse.data.ble.BlePermissions
 import com.pixelwebdev.pulse.data.ble.PolarBleClient
 import com.pixelwebdev.pulse.data.settings.SettingsStore
 import com.pixelwebdev.pulse.data.settings.UserSettings
-import com.pixelwebdev.pulse.data.sim.HrWave
 import com.pixelwebdev.pulse.domain.SensorContact
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -24,7 +23,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 enum class ConnectionStatus {
@@ -45,7 +43,6 @@ data class HeartReading(
     val bpm: Int,
     val rrMs: List<Double>,
     val contact: SensorContact,
-    val simulated: Boolean,
 )
 
 data class MonitorState(
@@ -53,11 +50,11 @@ data class MonitorState(
     val deviceName: String? = null,
     val deviceAddress: String? = null,
     val batteryPercent: Int? = null,
+    val rssi: Int? = null,
     val reading: HeartReading? = null,
     val contact: SensorContact = SensorContact.Unsupported,
     val devices: List<DiscoveredDevice> = emptyList(),
     val statusMessage: String? = null,
-    val simulator: Boolean = false,
     val chart: List<ChartPoint> = emptyList(),
     val bluetoothAvailable: Boolean = true,
     val bluetoothEnabled: Boolean = false,
@@ -81,11 +78,9 @@ class HeartRateMonitor(
 
     private val chart = ArrayDeque<ChartPoint>()
     private val discovered = LinkedHashMap<String, DiscoveredDevice>()
-    private var simJob: Job? = null
     private var scanTimeout: Job? = null
     private var started = false
     private var latestSettings = UserSettings()
-    private var sawSimulator = false
 
     @Volatile
     var suppressAutoReconnect: Boolean = false
@@ -94,6 +89,7 @@ class HeartRateMonitor(
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action != BluetoothAdapter.ACTION_STATE_CHANGED) return
             refreshRadio()
+            if (ble.isEnabled()) ensureConnection()
         }
     }
 
@@ -118,14 +114,17 @@ class HeartRateMonitor(
         refreshRadio()
         scope.launch {
             val current = settings.current()
-            if (!suppressAutoReconnect && !current.simulator && current.autoReconnect && current.lastAddress != null && permissionsGranted()) {
+            if (!suppressAutoReconnect && current.autoReconnect && current.lastAddress != null && permissionsGranted()) {
                 connect(current.lastAddress, current.lastName)
             }
         }
     }
 
+    fun setScreenOn(on: Boolean) {
+        ble.setScreenOn(on)
+    }
+
     fun startScan() {
-        if (_state.value.simulator) return
         if (!permissionsGranted()) {
             _state.update { it.copy(statusMessage = "Allow Bluetooth to scan for the strap.") }
             return
@@ -208,6 +207,7 @@ class HeartRateMonitor(
                     deviceName = null,
                     deviceAddress = null,
                     batteryPercent = null,
+                    rssi = null,
                     reading = null,
                     chart = emptyList(),
                     savedAddress = null,
@@ -226,6 +226,7 @@ class HeartRateMonitor(
             it.copy(
                 connection = ConnectionStatus.Idle,
                 batteryPercent = null,
+                rssi = null,
                 reading = null,
                 chart = emptyList(),
                 statusMessage = null,
@@ -237,7 +238,7 @@ class HeartRateMonitor(
     /** Re-open the saved strap when a workout starts and the radio is idle. */
     fun ensureConnection() {
         val snapshot = _state.value
-        if (snapshot.simulator || snapshot.connection == ConnectionStatus.Connected) return
+        if (snapshot.connection == ConnectionStatus.Connected) return
         val address = snapshot.savedAddress ?: latestSettings.lastAddress ?: return
         if (!permissionsGranted()) return
         connect(address, snapshot.savedName ?: latestSettings.lastName)
@@ -245,37 +246,12 @@ class HeartRateMonitor(
 
     private suspend fun applySettings(incoming: UserSettings) {
         latestSettings = incoming
-        val turningSimulatorOff = sawSimulator && !incoming.simulator
-        sawSimulator = incoming.simulator
         _state.update {
             it.copy(
-                simulator = incoming.simulator,
                 savedName = incoming.lastName,
                 savedAddress = incoming.lastAddress,
                 permissionsGranted = permissionsGranted(),
             )
-        }
-        if (incoming.simulator) {
-            if (simJob?.isActive != true) {
-                ble.disconnect()
-                startSimulator()
-            }
-            return
-        }
-        stopSimulator()
-        if (turningSimulatorOff) {
-            chart.clear()
-            _state.update {
-                it.copy(
-                    connection = ConnectionStatus.Idle,
-                    deviceName = null,
-                    deviceAddress = null,
-                    batteryPercent = null,
-                    reading = null,
-                    chart = emptyList(),
-                    statusMessage = null,
-                )
-            }
         }
         if (!suppressAutoReconnect && incoming.autoReconnect && incoming.lastAddress != null && permissionsGranted()) {
             val snapshot = _state.value
@@ -286,56 +262,7 @@ class HeartRateMonitor(
         }
     }
 
-    private fun startSimulator() {
-        if (simJob?.isActive == true) return
-        val now = System.currentTimeMillis()
-        chart.clear()
-        for (secondsAgo in CHART_SECONDS downTo 1) {
-            val t = now - secondsAgo * 1_000L
-            chart.addLast(ChartPoint(t, HrWave.bpmAt(t)))
-        }
-        emitSimulated(now)
-        simJob = scope.launch {
-            while (isActive) {
-                delay(1_000)
-                emitSimulated(System.currentTimeMillis())
-            }
-        }
-    }
-
-    private fun emitSimulated(now: Long) {
-        val bpm = HrWave.bpmAt(now)
-        pushChart(ChartPoint(now, bpm))
-        val reading = HeartReading(
-            timestampMs = now,
-            bpm = bpm,
-            rrMs = HrWave.rrAt(bpm, now),
-            contact = SensorContact.Detected,
-            simulated = true,
-        )
-        _state.update {
-            it.copy(
-                connection = ConnectionStatus.Connected,
-                deviceName = "Simulated strap",
-                deviceAddress = null,
-                batteryPercent = 76,
-                reading = reading,
-                contact = SensorContact.Detected,
-                simulator = true,
-                chart = chart.toList(),
-                statusMessage = null,
-                devices = emptyList(),
-            )
-        }
-    }
-
-    private fun stopSimulator() {
-        simJob?.cancel()
-        simJob = null
-    }
-
     private fun onBleEvent(event: BleEvent) {
-        if (_state.value.simulator) return
         when (event) {
             is BleEvent.ScanResultSeen -> {
                 discovered[event.address] = DiscoveredDevice(event.name, event.address, event.rssi)
@@ -367,6 +294,7 @@ class HeartRateMonitor(
                     connection = ConnectionStatus.Connected,
                     deviceName = event.name ?: it.savedName ?: "Heart rate strap",
                     deviceAddress = event.address,
+                    rssi = null,
                     statusMessage = null,
                     devices = emptyList(),
                 )
@@ -381,7 +309,7 @@ class HeartRateMonitor(
             }
 
             is BleEvent.HeartRate -> {
-                val reading = HeartReading(event.timestampMs, event.bpm, event.rrMs, event.contact, simulated = false)
+                val reading = HeartReading(event.timestampMs, event.bpm, event.rrMs, event.contact)
                 pushChart(ChartPoint(event.timestampMs, event.bpm))
                 _state.update {
                     it.copy(
@@ -395,6 +323,8 @@ class HeartRateMonitor(
             }
 
             is BleEvent.Battery -> _state.update { it.copy(batteryPercent = event.percent) }
+
+            is BleEvent.Rssi -> _state.update { it.copy(rssi = event.rssi) }
 
             is BleEvent.Failed -> _state.update { it.copy(statusMessage = event.message) }
         }

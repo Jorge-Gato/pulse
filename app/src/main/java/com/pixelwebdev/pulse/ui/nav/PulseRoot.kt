@@ -28,6 +28,7 @@ import com.pixelwebdev.pulse.ui.history.HistoryRoute
 import com.pixelwebdev.pulse.ui.history.SessionDetailRoute
 import com.pixelwebdev.pulse.ui.live.LiveRoute
 import com.pixelwebdev.pulse.ui.settings.SettingsRoute
+import com.pixelwebdev.pulse.ui.status.StatusRoute
 import com.pixelwebdev.pulse.ui.theme.PulsePalette
 
 private data class Tab(val route: String, val label: String, val icon: ImageVector)
@@ -90,7 +91,8 @@ fun PulseRoot(graph: AppGraph, startScreen: String) {
             composable("history") {
                 HistoryRoute(graph) { id -> nav.navigate("session/$id") }
             }
-            composable("settings") { SettingsRoute(graph) }
+            composable("settings") { SettingsRoute(graph) { nav.navigate("status") } }
+            composable("status") { StatusRoute(graph) { nav.popBackStack() } }
             composable("day/{day}") { entry ->
                 val day = entry.arguments?.getString("day")
                 if (day != null) {

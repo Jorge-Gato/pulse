@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.pixelwebdev.pulse.domain.DriveUpload
 import com.pixelwebdev.pulse.domain.LogDestination
 import com.pixelwebdev.pulse.domain.ZoneMath
 import java.time.LocalDate
@@ -19,7 +20,6 @@ import kotlinx.coroutines.flow.map
 
 data class UserSettings(
     val age: Int = ZoneMath.DEFAULT_AGE,
-    val simulator: Boolean = false,
     val autoReconnect: Boolean = true,
     val reduceMotion: Boolean = false,
     val allDay: Boolean = true,
@@ -40,6 +40,12 @@ data class UserSettings(
     val nasLastSyncMs: Long = 0L,
     val nasLastStatus: String = "",
     val nasUploadedDays: Set<String> = emptySet(),
+    val driveEnabled: Boolean = true,
+    val driveUrl: String = "",
+    val driveFolder: String = DriveUpload.DEFAULT_FOLDER,
+    val driveLastSyncMs: Long = 0L,
+    val driveLastStatus: String = "",
+    val driveUploadedDays: Set<String> = emptySet(),
     val lastName: String? = null,
     val lastAddress: String? = null,
 )
@@ -57,10 +63,6 @@ class SettingsStore(context: Context) {
 
     suspend fun setAge(age: Int) {
         store.edit { it[Keys.AGE] = age.coerceIn(MIN_AGE, MAX_AGE) }
-    }
-
-    suspend fun setSimulator(enabled: Boolean) {
-        store.edit { it[Keys.SIMULATOR] = enabled }
     }
 
     suspend fun setAutoReconnect(enabled: Boolean) {
@@ -152,6 +154,30 @@ class SettingsStore(context: Context) {
         store.edit { prefs -> prefs[Keys.NAS_UPLOADED] = days.map { it.toString() }.toSet() }
     }
 
+    suspend fun setDriveEnabled(enabled: Boolean) {
+        store.edit { it[Keys.DRIVE_ENABLED] = enabled }
+    }
+
+    suspend fun setDriveUrl(url: String) {
+        store.edit { it[Keys.DRIVE_URL] = url }
+    }
+
+    suspend fun setDriveFolder(folder: String) {
+        store.edit { it[Keys.DRIVE_FOLDER] = folder }
+    }
+
+    /** A non-positive [atMs] updates the message and leaves the last success time alone. */
+    suspend fun setDriveStatus(atMs: Long, status: String) {
+        store.edit {
+            if (atMs > 0L) it[Keys.DRIVE_LAST_SYNC] = atMs
+            it[Keys.DRIVE_STATUS] = status
+        }
+    }
+
+    suspend fun setDriveUploadedDays(days: Set<LocalDate>) {
+        store.edit { prefs -> prefs[Keys.DRIVE_UPLOADED] = days.map { it.toString() }.toSet() }
+    }
+
     suspend fun rememberDevice(name: String?, address: String) {
         store.edit {
             it[Keys.NAME] = name.orEmpty()
@@ -171,7 +197,6 @@ class SettingsStore(context: Context) {
         val address = this[Keys.ADDRESS]?.takeIf { it.isNotBlank() }
         return UserSettings(
             age = (this[Keys.AGE] ?: ZoneMath.DEFAULT_AGE).coerceIn(MIN_AGE, MAX_AGE),
-            simulator = this[Keys.SIMULATOR] ?: false,
             autoReconnect = this[Keys.AUTO] ?: true,
             reduceMotion = this[Keys.REDUCE_MOTION] ?: false,
             allDay = this[Keys.ALL_DAY] ?: true,
@@ -196,6 +221,12 @@ class SettingsStore(context: Context) {
             nasLastSyncMs = this[Keys.NAS_LAST_SYNC] ?: 0L,
             nasLastStatus = this[Keys.NAS_STATUS].orEmpty(),
             nasUploadedDays = this[Keys.NAS_UPLOADED].orEmpty(),
+            driveEnabled = this[Keys.DRIVE_ENABLED] ?: true,
+            driveUrl = this[Keys.DRIVE_URL].orEmpty(),
+            driveFolder = this[Keys.DRIVE_FOLDER]?.ifBlank { DriveUpload.DEFAULT_FOLDER } ?: DriveUpload.DEFAULT_FOLDER,
+            driveLastSyncMs = this[Keys.DRIVE_LAST_SYNC] ?: 0L,
+            driveLastStatus = this[Keys.DRIVE_STATUS].orEmpty(),
+            driveUploadedDays = this[Keys.DRIVE_UPLOADED].orEmpty(),
             lastName = name,
             lastAddress = address,
         )
@@ -203,7 +234,6 @@ class SettingsStore(context: Context) {
 
     private object Keys {
         val AGE = intPreferencesKey("age")
-        val SIMULATOR = booleanPreferencesKey("simulator")
         val AUTO = booleanPreferencesKey("auto_reconnect")
         val REDUCE_MOTION = booleanPreferencesKey("reduce_motion")
         val ALL_DAY = booleanPreferencesKey("all_day")
@@ -224,6 +254,12 @@ class SettingsStore(context: Context) {
         val NAS_LAST_SYNC = longPreferencesKey("nas_last_sync")
         val NAS_STATUS = stringPreferencesKey("nas_status")
         val NAS_UPLOADED = stringSetPreferencesKey("nas_uploaded_days")
+        val DRIVE_ENABLED = booleanPreferencesKey("drive_enabled")
+        val DRIVE_URL = stringPreferencesKey("drive_url")
+        val DRIVE_FOLDER = stringPreferencesKey("drive_folder")
+        val DRIVE_LAST_SYNC = longPreferencesKey("drive_last_sync")
+        val DRIVE_STATUS = stringPreferencesKey("drive_status")
+        val DRIVE_UPLOADED = stringSetPreferencesKey("drive_uploaded_days")
         val NAME = stringPreferencesKey("last_name")
         val ADDRESS = stringPreferencesKey("last_address")
     }

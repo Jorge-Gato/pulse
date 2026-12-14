@@ -1,10 +1,22 @@
 # Pulse
 
-Pulse is a private heart-rate monitor. It talks to a Polar chest strap (H10, H9, or any strap that uses the standard Bluetooth Heart Rate Service), shows the live beat, and stores workouts on the phone. There is no account. The database stays on the device. A NAS copy is sent only when you turn that on and only on the Wi-Fi you mark as home.
+Pulse is a private heart-rate monitor. It talks to a Polar chest strap (H10, H9, or any strap that uses the standard Bluetooth Heart Rate Service), shows the live beat, and stores workouts on the phone. There is no account. The database stays on the device. A daily CSV can be posted to a Google Drive folder you set up, on Wi-Fi or cellular. A NAS copy is optional and is sent only when you turn that on, and only on the Wi-Fi you mark as home.
 
 Age defaults to 18. Max heart rate is `220 − age`, and that age can be changed in Settings.
 
 ## Changelog
+
+### 1.5.0
+
+Google Drive is the automatic copy of the daily CSV. Pulse posts `pulse-YYYY-MM-DD.csv` to an Apps Script web app on your Google account. The script writes a folder such as `PULSE` and replaces that day's file instead of adding another copy. The upload runs on Wi-Fi or cellular and waits for a network when the phone is offline. The phone's own save (app storage or a folder you pick) is unchanged and still works when Drive is not set up.
+
+Settings → **Strap & sync status** shows the strap, its battery when the strap exposes the Battery Service, today's readings, the Drive upload, and the NAS on/off switch. The debug heart-rate simulator and **Add demo workouts** are removed. Existing logs are left as they are.
+
+The chest-strap link drops from high connection priority to balanced after heart-rate notifications are on, and to low power while the screen is off. A strap that is out of range gets a few direct reconnects, then one passive reconnect, instead of a new attempt every 15 seconds. Daily samples and workout samples are written in batches. The log list reads totals from the database instead of reloading every day on each sample.
+
+NAS upload is still there and still off until you turn it on. The hourly NAS job sends completed days only. Today's file is sent when you are on the home Wi-Fi or when the day closes, and that same name is overwritten.
+
+See `docs/drive-upload/Code.gs` for the script and the deploy steps. No URL or token is stored in git.
 
 ### 1.4.1
 
@@ -16,7 +28,7 @@ Settings adds **Save to NAS (SMB)**. Host, share, and folder are filled in by yo
 
 ### 1.3.0
 
-Settings has a **Log file location** section. **Save logs to** is App storage (the default; the CSV stays inside Pulse) or Phone folder, which opens Android’s folder picker and keeps a persistable permission. The chosen folder is shown, for example `Documents › PULSE`, with **Change**. If that permission is lost, Pulse falls back to App storage and says so. **Auto-export daily CSV at midnight** writes `pulse-YYYY-MM-DD.csv` for the previous day into that folder and replaces the file if it runs again. It uses WorkManager, not an exact alarm and not a wake lock. If the phone is off at midnight, the next run writes every missed day. **Export now** writes today’s file, then opens the share sheet so you can pick Proton Drive or another app. Proton Drive does not appear in the folder picker, so it cannot be the automatic destination. The heart-rate database on the phone is unchanged, and nothing is encrypted differently.
+Settings has a **Log file location** section. **Save logs to** is App storage (the default; the CSV stays inside Pulse) or Phone folder, which opens Android’s folder picker and keeps a persistable permission. The chosen folder is shown, for example `Documents › PULSE`, with **Change**. If that permission is lost, Pulse falls back to App storage and says so. **Auto-export daily CSV at midnight** writes `pulse-YYYY-MM-DD.csv` for the previous day into that folder and replaces the file if it runs again. It uses WorkManager, not an exact alarm and not a wake lock. If the phone is off at midnight, the next run writes every missed day. **Export now** writes today’s file, then opens the share sheet. The heart-rate database on the phone is unchanged, and nothing is encrypted differently.
 
 ### 1.2.0
 
@@ -34,7 +46,7 @@ Default age is 18. The application id is `com.pixelwebdev.pulse`.
 
 ## Install the debug APK
 
-The debug APK is `app/build/outputs/apk/debug/app-debug.apk` after a local build. The release APK is `app/build/outputs/apk/release/app-release.apk`. Version 1.4.1 is published with this project as `Pulse-1.4.1.apk`. It upgrades 1.4.0 in place because the application id and the signing key are unchanged.
+The debug APK is `app/build/outputs/apk/debug/app-debug.apk` after a local build. The release APK is `app/build/outputs/apk/release/app-release.apk`. Version 1.5.0 upgrades 1.3.0 and 1.4.x in place because the application id and the signing key are unchanged. Build it on your machine with the same keystore you used for those versions.
 
 Android will warn that the app is not from the Play Store. That is expected for a personal sideload.
 
@@ -74,7 +86,7 @@ With **Record all day while connected** on, Pulse writes one row per second (tim
 
 Turn the toggle off and Pulse behaves as in 1.1.1: the foreground service runs only after **Start workout**.
 
-**Log file location** in Settings can also copy each day to a folder on the phone. App storage is the default. Phone folder uses the system folder picker. Midnight auto-export is off until you turn it on. It does not hold a wake lock: WorkManager runs it in a maintenance window around local midnight, and if the phone was off it catches up the next time that job runs. **Export now** writes today and opens the share sheet.
+**Log file location** in Settings can also copy each day to a folder on the phone. App storage is the default. Phone folder uses the system folder picker. Midnight auto-export is off until you turn it on. It does not hold a wake lock: WorkManager runs it in a maintenance window around local midnight, and if the phone was off it catches up the next time that job runs. **Export now** writes today and opens the share sheet. Google Drive, when the URL and token are saved, uploads the same daily names without that step.
 
 ## Zones
 
@@ -93,14 +105,17 @@ Change age in Settings and the thresholds update. A workout keeps the max heart 
 
 RR intervals are recorded when the strap sets the RR flag in the measurement packet. They are stored in milliseconds (the spec sends them in units of 1/1024 second).
 
-## Debug simulator
+## Google Drive upload
 
-Settings → **Debug** is visible on debug builds.
+The phone does not sign in with Google. You deploy `docs/drive-upload/Code.gs` as a web app from the Google account that should own the files.
 
-- **Simulate heart rate** streams a kettlebell-style curve, RR intervals, and a 76% battery, with no strap. A **SIM** chip stays on the live screen so a fake session is obvious.
-- **Add demo workouts** inserts two finished sessions (kettlebell complexes, weighted vest walk) if they are not already there.
+1. Open [script.google.com](https://script.google.com) as that account. New project, paste `Code.gs`, save.
+2. Project Settings → Script properties → add `PULSE_TOKEN` with a long random value. Leave that value out of git.
+3. Deploy → New deployment → Web app. Execute as **Me**. Who has access: **Anyone**. Copy the URL that ends in `/exec`.
+4. On the phone, Settings → Google Drive. Paste the URL, set the folder (the default is `PULSE`), paste the token, and tap **Test connection**.
+5. **Upload to Google Drive** is on by default once those are saved. **Strap & sync status** shows the last result. **Retry upload** runs it now.
 
-Turn the simulator off before a real session, or the recording will be the fake curve.
+The script creates the folder in your Drive (or reuses one with that name) and updates `pulse-YYYY-MM-DD.csv` in place. Anyone who has the URL still needs the token. After you change the script, deploy a new version.
 
 ## Build from source
 
@@ -116,8 +131,13 @@ echo "sdk.dir=$ANDROID_HOME" > local.properties
 
 A release APK is signed only when `keystore.properties` exists in the project root. That file is gitignored, and so are `*.keystore`, `*.jks`, and `*.p12`. Nothing in git contains the key or its password.
 
+These names are placeholders. Put your own values in `keystore.properties`. Do not commit that file.
+
 ```properties
-keyAlias=
+storeFile=pulse-release.jks
+storePassword=your-store-password
+keyAlias=your-key-alias
+keyPassword=your-key-password
 ```
 
 
@@ -134,8 +154,8 @@ The debug APK is written to `app/build/outputs/apk/debug/app-debug.apk`.
 Headless emulator framebuffers often come back black. The screenshots above were taken from the running app by launching it with a `capture` extra, which draws the window into a PNG under the app's external files directory:
 
 ```bash
-adb shell am start -n com.pixelwebdev.pulse/.MainActivity --ez simulate true --es screen live --es capture live
-adb shell am start -n com.pixelwebdev.pulse/.MainActivity --ez seed true --es screen history --es capture history
+adb shell am start -n com.pixelwebdev.pulse/.MainActivity --es screen live --es capture live
+adb shell am start -n com.pixelwebdev.pulse/.MainActivity --es screen history --es capture history
 ```
 
 ## Designer assets
@@ -152,6 +172,6 @@ The PULSE kit is applied. The style guide and source files are in `design/pulse/
 
 ## Privacy
 
-`android:allowBackup` is false, so Android will not upload the workout database to cloud backup. Sessions and the daily log live in a Room database named `pulse.db` in the app's private storage. Pulse declares the internet permission only so it can reach an SMB share on the local network when **Upload to the NAS** is on. That copy uses the same daily file names. NAS sign-in is kept in encrypted preferences and is not written into the database, the CSV, or the log.
+`android:allowBackup` is false, so Android will not upload the workout database to cloud backup. Sessions and the daily log live in a Room database named `pulse.db` in the app's private storage. Pulse uses the internet to post the daily CSV to the Apps Script URL you saved, and to reach an SMB share when **Upload to the NAS** is on. Both copies use the same daily file names. The Drive token and the NAS sign-in are kept with Android keystore keys and are not written into the database, the CSV, or git.
 
 Pulse is a training log, not a medical device.

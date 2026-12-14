@@ -179,7 +179,7 @@ fun LiveScreen(
         } else {
             ConnectionPanel(state, onAction, onEnableBluetooth, onRequestPermissions)
         }
-        if (state.connected && !state.simulator && state.workout == null) {
+        if (state.connected && state.workout == null) {
             TextButton(onClick = { onAction(LiveAction.Disconnect) }) {
                 Text("Forget strap", fontFamily = InterFont)
             }
@@ -194,7 +194,7 @@ fun LiveScreen(
                 modifier = Modifier.padding(top = 8.dp),
             )
         }
-        if (state.contact == SensorContact.NotDetected && state.connected && !state.simulator) {
+        if (state.contact == SensorContact.NotDetected && state.connected) {
             Text(
                 "Strap contact lost. Wet the electrodes and snug the band.",
                 color = PulsePalette.zoneCardio,
@@ -213,7 +213,6 @@ fun LiveScreen(
 @Composable
 private fun DeviceHeader(state: LiveUiState, pulse: PulseVisual) {
     val name = when {
-        state.simulator -> "SIMULATOR"
         !state.deviceName.isNullOrBlank() -> state.deviceName.uppercase()
         !state.savedName.isNullOrBlank() -> state.savedName.uppercase()
         else -> "NO STRAP"
@@ -226,7 +225,7 @@ private fun DeviceHeader(state: LiveUiState, pulse: PulseVisual) {
         Column(Modifier.weight(1f)) {
             Text(
                 name,
-                color = if (state.connected || state.simulator) PulsePalette.cyan else PulsePalette.textSecondary,
+                color = if (state.connected) PulsePalette.cyan else PulsePalette.textSecondary,
                 fontFamily = RajdhaniFont,
                 fontWeight = FontWeight.SemiBold,
                 fontSize = 16.sp,
@@ -410,7 +409,7 @@ private fun ConnectionPanel(
         )
         !state.bluetoothAvailable -> InfoCard(
             title = "No Bluetooth radio",
-            body = "This phone cannot connect to a heart-rate strap. A debug build can still simulate one from Settings.",
+            body = "This phone cannot connect to a heart-rate strap.",
             button = null,
             onClick = {},
         )

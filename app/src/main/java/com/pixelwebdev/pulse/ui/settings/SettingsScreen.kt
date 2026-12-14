@@ -8,8 +8,6 @@ import android.os.Build
 import android.provider.DocumentsContract
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -18,7 +16,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -33,7 +30,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -44,8 +40,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.pixelwebdev.pulse.AppGraph
-import com.pixelwebdev.pulse.BuildConfig
 import com.pixelwebdev.pulse.data.settings.SettingsStore
+import com.pixelwebdev.pulse.domain.DriveUpload
 import com.pixelwebdev.pulse.domain.HeartRateZone
 import com.pixelwebdev.pulse.domain.LogDestination
 import com.pixelwebdev.pulse.domain.LogExport
@@ -69,7 +65,6 @@ data class SettingsUi(
     val maxHr: Int = ZoneMath.maxHeartRate(ZoneMath.DEFAULT_AGE),
     val bounds: ZoneMath.Bounds = ZoneMath.bounds(ZoneMath.maxHeartRate(ZoneMath.DEFAULT_AGE)),
     val autoReconnect: Boolean = true,
-    val simulator: Boolean = false,
     val reduceMotion: Boolean = false,
     val allDay: Boolean = true,
     val keepDays: Int = 0,
@@ -84,12 +79,20 @@ data class SettingsUi(
     val nasHomeSsid: String = "",
     val nasLastSyncMs: Long = 0L,
     val nasLastStatus: String = "",
+    val driveEnabled: Boolean = true,
+    val driveLastSyncMs: Long = 0L,
+    val driveLastStatus: String = "",
     val deviceName: String? = null,
     val deviceAddress: String? = null,
-    val showDebug: Boolean = BuildConfig.DEBUG,
 )
 
 class SettingsViewModel(private val graph: AppGraph) : ViewModel() {
+    var nasHost by mutableStateOf("")
+        private set
+    var nasShare by mutableStateOf("")
+        private set
+    var nasFolder by mutableStateOf("")
+        private set
     var nasUsername by mutableStateOf("")
         private set
     var nasPassword by mutableStateOf("")
@@ -104,6 +107,23 @@ class SettingsViewModel(private val graph: AppGraph) : ViewModel() {
         private set
     var homeWifiMessage by mutableStateOf("")
         private set
+    var driveUrl by mutableStateOf("")
+        private set
+    var driveFolder by mutableStateOf(DriveUpload.DEFAULT_FOLDER)
+        private set
+    var driveToken by mutableStateOf("")
+        private set
+    var driveTokenSaved by mutableStateOf(false)
+        private set
+    var driveTestResult by mutableStateOf("")
+        private set
+    var driveTesting by mutableStateOf(false)
+        private set
+    private var nasHostEdited = false
+    private var nasShareEdited = false
+    private var nasFolderEdited = false
+    private var driveUrlEdited = false
+    private var driveFolderEdited = false
 
     val ui: StateFlow<SettingsUi> = graph.settings.settings
         .map { settings ->
@@ -113,7 +133,6 @@ class SettingsViewModel(private val graph: AppGraph) : ViewModel() {
                 maxHr = max,
                 bounds = ZoneMath.bounds(max),
                 autoReconnect = settings.autoReconnect,
-                simulator = settings.simulator,
                 reduceMotion = settings.reduceMotion,
                 allDay = settings.allDay,
                 keepDays = settings.keepDays,
@@ -128,9 +147,11 @@ class SettingsViewModel(private val graph: AppGraph) : ViewModel() {
                 nasHomeSsid = settings.nasHomeSsid,
                 nasLastSyncMs = settings.nasLastSyncMs,
                 nasLastStatus = settings.nasLastStatus,
+                driveEnabled = settings.driveEnabled,
+                driveLastSyncMs = settings.driveLastSyncMs,
+                driveLastStatus = settings.driveLastStatus,
                 deviceName = settings.lastName,
                 deviceAddress = settings.lastAddress,
-                showDebug = BuildConfig.DEBUG,
             )
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SettingsUi())
@@ -141,10 +162,6 @@ class SettingsViewModel(private val graph: AppGraph) : ViewModel() {
 
     fun setAutoReconnect(enabled: Boolean) {
         viewModelScope.launch { graph.settings.setAutoReconnect(enabled) }
-    }
-
-    fun setSimulator(enabled: Boolean) {
-        viewModelScope.launch { graph.settings.setSimulator(enabled) }
     }
 
     fun setReduceMotion(enabled: Boolean) {
@@ -160,12 +177,21 @@ class SettingsViewModel(private val graph: AppGraph) : ViewModel() {
     }
 
     init {
-        viewModelScope.launch { reconcileFolder() }
+        viewModelScope.launch {
+            reconcileFolder()
+            val prefs = graph.settings.current()
+            if (!nasHostEdited) nasHost = prefs.nasHost
+            if (!nasShareEdited) nasShare = prefs.nasShare
+            if (!nasFolderEdited) nasFolder = prefs.nasFolder
+            if (!driveUrlEdited) driveUrl = prefs.driveUrl
+            if (!driveFolderEdited) driveFolder = prefs.driveFolder
+        }
         runCatching {
             val (username, domain) = graph.nasCredentials.readIdentity()
             nasUsername = username
             nasDomain = domain
             passwordSaved = graph.nasCredentials.hasPassword()
+            driveTokenSaved = graph.driveTokens.hasToken()
         }
     }
 
@@ -217,15 +243,21 @@ class SettingsViewModel(private val graph: AppGraph) : ViewModel() {
         }
     }
 
-    fun setNasHost(value: String) {
+    fun changeNasHost(value: String) {
+        nasHostEdited = true
+        nasHost = value
         viewModelScope.launch { graph.settings.setNasHost(value) }
     }
 
-    fun setNasShare(value: String) {
+    fun changeNasShare(value: String) {
+        nasShareEdited = true
+        nasShare = value
         viewModelScope.launch { graph.settings.setNasShare(value) }
     }
 
-    fun setNasFolder(value: String) {
+    fun changeNasFolder(value: String) {
+        nasFolderEdited = true
+        nasFolder = value
         viewModelScope.launch { graph.settings.setNasFolder(value) }
     }
 
@@ -244,6 +276,64 @@ class SettingsViewModel(private val graph: AppGraph) : ViewModel() {
         if (draft.isEmpty()) return
         graph.nasCredentials.write(password = draft)
         passwordSaved = true
+    }
+
+    fun forgetNasPassword() {
+        nasPassword = ""
+        graph.nasCredentials.clearPassword()
+        passwordSaved = false
+    }
+
+    fun setDriveEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            graph.settings.setDriveEnabled(enabled)
+            graph.driveScheduler.ensureScheduled()
+        }
+    }
+
+    fun changeDriveUrl(value: String) {
+        driveUrlEdited = true
+        driveUrl = value
+        viewModelScope.launch {
+            graph.settings.setDriveUrl(value)
+            graph.driveScheduler.ensureScheduled()
+        }
+    }
+
+    fun changeDriveFolder(value: String) {
+        driveFolderEdited = true
+        driveFolder = value
+        viewModelScope.launch { graph.settings.setDriveFolder(value) }
+    }
+
+    fun changeDriveToken(value: String) {
+        driveToken = value
+    }
+
+    fun commitDriveToken() {
+        val draft = driveToken
+        driveToken = ""
+        if (draft.isEmpty()) return
+        graph.driveTokens.write(draft)
+        driveTokenSaved = true
+        viewModelScope.launch { graph.driveScheduler.ensureScheduled() }
+    }
+
+    fun forgetDriveToken() {
+        driveToken = ""
+        graph.driveTokens.clear()
+        driveTokenSaved = false
+        viewModelScope.launch { graph.driveScheduler.ensureScheduled() }
+    }
+
+    fun testDrive() {
+        if (driveTesting) return
+        viewModelScope.launch {
+            driveTesting = true
+            driveTestResult = ""
+            driveTestResult = withContext(Dispatchers.IO) { graph.driveSync.test() }
+            driveTesting = false
+        }
     }
 
     fun rememberHomeWifi() {
@@ -282,6 +372,7 @@ class SettingsViewModel(private val graph: AppGraph) : ViewModel() {
 
     fun exportNow(onShare: (Uri) -> Unit) {
         viewModelScope.launch {
+            graph.dailyLogger.flush()
             onShare(graph.dailyExport.exportToday())
         }
     }
@@ -299,10 +390,6 @@ class SettingsViewModel(private val graph: AppGraph) : ViewModel() {
         graph.monitor.disconnect()
     }
 
-    fun seedDemo() {
-        viewModelScope.launch { graph.seeder.seed() }
-    }
-
     companion object {
         fun factory(graph: AppGraph): ViewModelProvider.Factory =
             object : ViewModelProvider.Factory {
@@ -313,7 +400,7 @@ class SettingsViewModel(private val graph: AppGraph) : ViewModel() {
 }
 
 @Composable
-fun SettingsRoute(graph: AppGraph) {
+fun SettingsRoute(graph: AppGraph, onOpenStatus: () -> Unit) {
     val viewModel: SettingsViewModel = viewModel(factory = SettingsViewModel.factory(graph))
     val state by viewModel.ui.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -343,7 +430,6 @@ fun SettingsRoute(graph: AppGraph) {
         state = state,
         onAge = viewModel::setAge,
         onAutoReconnect = viewModel::setAutoReconnect,
-        onSimulator = viewModel::setSimulator,
         onReduceMotion = viewModel::setReduceMotion,
         onAllDay = viewModel::setAllDay,
         onKeepDays = viewModel::setKeepDays,
@@ -352,12 +438,33 @@ fun SettingsRoute(graph: AppGraph) {
         onChangeFolder = openPicker,
         onAutoExport = viewModel::setAutoExport,
         onExportNow = { viewModel.exportNow { uri -> shareCsv(context, uri, "Export daily log") } },
+        onOpenStatus = onOpenStatus,
+        driveSection = {
+            DriveSettingsSection(
+                enabled = state.driveEnabled,
+                url = viewModel.driveUrl,
+                folder = viewModel.driveFolder,
+                token = viewModel.driveToken,
+                tokenSaved = viewModel.driveTokenSaved,
+                lastSyncMs = state.driveLastSyncMs,
+                lastStatus = state.driveLastStatus,
+                testResult = viewModel.driveTestResult,
+                testing = viewModel.driveTesting,
+                onEnabled = viewModel::setDriveEnabled,
+                onUrl = viewModel::changeDriveUrl,
+                onFolder = viewModel::changeDriveFolder,
+                onToken = viewModel::changeDriveToken,
+                onTokenCommit = viewModel::commitDriveToken,
+                onForgetToken = viewModel::forgetDriveToken,
+                onTest = viewModel::testDrive,
+            )
+        },
         nasSection = {
             NasSettingsSection(
                 enabled = state.nasEnabled,
-                host = state.nasHost,
-                share = state.nasShare,
-                folder = state.nasFolder,
+                host = viewModel.nasHost,
+                share = viewModel.nasShare,
+                folder = viewModel.nasFolder,
                 username = viewModel.nasUsername,
                 password = viewModel.nasPassword,
                 passwordSaved = viewModel.passwordSaved,
@@ -369,13 +476,14 @@ fun SettingsRoute(graph: AppGraph) {
                 testResult = viewModel.nasTestResult,
                 testing = viewModel.nasTesting,
                 onEnabled = viewModel::setNasEnabled,
-                onHost = viewModel::setNasHost,
-                onShare = viewModel::setNasShare,
-                onFolder = viewModel::setNasFolder,
+                onHost = viewModel::changeNasHost,
+                onShare = viewModel::changeNasShare,
+                onFolder = viewModel::changeNasFolder,
                 onUsername = viewModel::changeNasUsername,
                 onPassword = viewModel::changeNasPassword,
                 onPasswordCommit = viewModel::commitNasPassword,
                 onDomain = viewModel::changeNasDomain,
+                onForgetPassword = viewModel::forgetNasPassword,
                 onUseHomeWifi = {
                     val needed = buildList {
                         add(Manifest.permission.ACCESS_FINE_LOCATION)
@@ -387,7 +495,6 @@ fun SettingsRoute(graph: AppGraph) {
             )
         },
         onForget = viewModel::forget,
-        onSeed = viewModel::seedDemo,
     )
 }
 
@@ -396,7 +503,6 @@ fun SettingsScreen(
     state: SettingsUi,
     onAge: (Int) -> Unit,
     onAutoReconnect: (Boolean) -> Unit,
-    onSimulator: (Boolean) -> Unit,
     onReduceMotion: (Boolean) -> Unit,
     onAllDay: (Boolean) -> Unit,
     onKeepDays: (Int) -> Unit,
@@ -405,9 +511,10 @@ fun SettingsScreen(
     onChangeFolder: () -> Unit,
     onAutoExport: (Boolean) -> Unit,
     onExportNow: () -> Unit,
+    onOpenStatus: () -> Unit,
+    driveSection: @Composable () -> Unit,
     nasSection: @Composable () -> Unit,
     onForget: () -> Unit,
-    onSeed: () -> Unit,
 ) {
     Column(
         Modifier
@@ -417,6 +524,14 @@ fun SettingsScreen(
     ) {
         Text("SETTINGS", color = PulsePalette.cyan, fontFamily = RajdhaniFont, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold, letterSpacing = 3.sp, fontSize = 12.sp)
         Text("Your monitor", color = PulsePalette.text, fontFamily = RajdhaniFont, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold, fontSize = 28.sp)
+        Spacer(Modifier.height(12.dp))
+        Button(
+            onClick = onOpenStatus,
+            colors = ButtonDefaults.buttonColors(
+                containerColor = PulsePalette.surfaceHigh,
+                contentColor = PulsePalette.neonCyan,
+            ),
+        ) { Text("Strap & sync status") }
         Spacer(Modifier.height(18.dp))
         Text("Age  ${state.age}", color = PulsePalette.text, fontFamily = OrbitronFont, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium, fontSize = 18.sp)
         Text("MAX HR ${state.maxHr}  ·  220 − AGE", color = PulsePalette.muted, fontSize = 13.sp)
@@ -504,21 +619,8 @@ fun SettingsScreen(
                 contentColor = PulsePalette.neonCyan,
             ),
         ) { Text("Export now") }
-        Spacer(Modifier.height(12.dp))
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
-                .background(PulsePalette.panel)
-                .border(1.dp, PulsePalette.grid, RoundedCornerShape(16.dp))
-                .padding(14.dp),
-        ) {
-            Text(
-                "Proton Drive isn't in Android's folder picker, so PULSE can't save there automatically. Use Export now and choose Proton Drive in the share sheet.",
-                color = PulsePalette.textSecondary,
-                fontSize = 13.sp,
-            )
-        }
+        Spacer(Modifier.height(18.dp))
+        driveSection()
         Spacer(Modifier.height(18.dp))
         nasSection()
         Spacer(Modifier.height(18.dp))
@@ -546,28 +648,9 @@ fun SettingsScreen(
         if (state.deviceAddress != null) {
             TextButton(onClick = onForget) { Text("Forget strap") }
         }
-        if (state.showDebug) {
-            Spacer(Modifier.height(8.dp))
-            Text("DEBUG", color = PulsePalette.zoneCardio, fontFamily = RajdhaniFont, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold, letterSpacing = 2.sp, fontSize = 12.sp)
-            Spacer(Modifier.height(8.dp))
-            ToggleRow(
-                title = "Simulate heart rate",
-                body = "Stream a kettlebell-style curve with RR intervals and a 76% battery. Use this when no strap is nearby.",
-                checked = state.simulator,
-                onChecked = onSimulator,
-            )
-            Spacer(Modifier.height(8.dp))
-            Button(
-                onClick = onSeed,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = PulsePalette.surfaceHigh,
-                    contentColor = PulsePalette.neonCyan,
-                ),
-            ) { Text("Add demo workouts") }
-        }
         Spacer(Modifier.height(20.dp))
         Text(
-            "Heart-rate logs stay in a private database on this phone. A CSV copy can be written to a folder you choose. Nothing is uploaded.",
+            "Heart-rate logs stay in a private database on this phone. A CSV copy can be written to a folder you choose, and to Google Drive when that is set up.",
             color = PulsePalette.muted,
             fontSize = 13.sp,
         )

@@ -50,6 +50,11 @@ class NasCredentialStore(context: Context) {
         return decrypt(USER) to decrypt(DOMAIN)
     }
 
+    fun clearPassword() {
+        migrateLegacy()
+        prefs.edit().remove(iv(PASS)).remove(ct(PASS)).apply()
+    }
+
     fun write(username: String? = null, password: String? = null, domain: String? = null) {
         migrateLegacy()
         prefs.edit().apply {
@@ -60,7 +65,10 @@ class NasCredentialStore(context: Context) {
     }
 
     private fun migrateLegacy() {
-        if (prefs.getBoolean(MIGRATED, false)) return
+        if (prefs.getBoolean(MIGRATED, false)) {
+            deleteLegacyMasterKey()
+            return
+        }
         val legacyFile = File(appContext.applicationInfo.dataDir, "shared_prefs/$LEGACY.xml")
         if (legacyFile.exists()) {
             runCatching {
@@ -84,6 +92,16 @@ class NasCredentialStore(context: Context) {
             appContext.deleteSharedPreferences(LEGACY)
         }
         prefs.edit().putBoolean(MIGRATED, true).apply()
+        deleteLegacyMasterKey()
+    }
+
+    /** The old EncryptedSharedPreferences master key is unused after the copy. */
+    private fun deleteLegacyMasterKey() {
+        runCatching {
+            val store = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+            val alias = MasterKey.DEFAULT_MASTER_KEY_ALIAS
+            if (store.containsAlias(alias)) store.deleteEntry(alias)
+        }
     }
 
     private fun decrypt(name: String): String {

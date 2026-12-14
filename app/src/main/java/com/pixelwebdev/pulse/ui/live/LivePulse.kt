@@ -64,14 +64,14 @@ fun rememberLivePulse(state: LiveUiState): PulseVisual {
     var frame by remember { mutableStateOf(scheduler.onFrame(0.0)) }
     var nowSec by remember { mutableStateOf(0.0) }
     val sampleKey = state.readingAtMs
-    val liveLink = state.simulator || state.connected
+    val liveLink = state.connected
 
     LaunchedEffect(sampleKey, liveLink, state.contact) {
         if (!liveLink) {
             scheduler.reset()
             return@LaunchedEffect
         }
-        if (!state.simulator && state.contact == SensorContact.NotDetected) return@LaunchedEffect
+        if (state.contact == SensorContact.NotDetected) return@LaunchedEffect
         val bpm = state.bpm ?: return@LaunchedEffect
         scheduler.onSample(System.nanoTime() / 1_000_000_000.0, bpm, state.rrMs)
     }
@@ -90,7 +90,6 @@ fun rememberLivePulse(state: LiveUiState): PulseVisual {
     }
 
     val mode = when {
-        state.simulator -> PulseMode.Live
         state.connection == ConnectionStatus.Reconnecting -> PulseMode.SignalLost
         state.scanning || state.connection == ConnectionStatus.Connecting -> PulseMode.Connecting
         state.connected && state.contact == SensorContact.NotDetected -> PulseMode.SignalLost

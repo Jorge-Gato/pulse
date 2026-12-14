@@ -3,7 +3,10 @@ package com.pixelwebdev.pulse
 import android.content.Context
 import com.pixelwebdev.pulse.data.daily.DailyLogger
 import com.pixelwebdev.pulse.data.db.PulseDatabase
-import com.pixelwebdev.pulse.data.demo.DemoSeeder
+import com.pixelwebdev.pulse.data.drive.DriveCredentialStore
+import com.pixelwebdev.pulse.data.drive.DriveNetworkWatcher
+import com.pixelwebdev.pulse.data.drive.DriveScheduler
+import com.pixelwebdev.pulse.data.drive.DriveSync
 import com.pixelwebdev.pulse.data.export.CsvExporter
 import com.pixelwebdev.pulse.data.export.DailyCsvExport
 import com.pixelwebdev.pulse.data.export.DailyExportScheduler
@@ -24,7 +27,6 @@ class AppGraph(context: Context) {
     val monitor = HeartRateMonitor(appContext, settings)
     val recorder = WorkoutRecorder(database, monitor, settings)
     val dailyLogger = DailyLogger(appContext, database, monitor, settings, recorder)
-    val seeder = DemoSeeder(database)
     val exporter = CsvExporter(appContext, database)
     val logFiles = LogFileWriter(appContext)
     val dailyExport = DailyCsvExport(appContext, database, settings, logFiles)
@@ -34,4 +36,13 @@ class AppGraph(context: Context) {
     val nasSync = NasSync(database, settings, nasCredentials, dailyExport, homeWifi)
     val nasScheduler = NasScheduler(appContext, settings)
     val nasWifi = NasWifiWatcher(appContext, settings, nasScheduler)
+    val driveTokens = DriveCredentialStore(appContext)
+    val driveSync = DriveSync(database, settings, driveTokens, dailyExport, flush = { dailyLogger.flush() })
+    val driveScheduler = DriveScheduler(appContext, settings, driveTokens)
+    val driveNetwork = DriveNetworkWatcher(appContext, settings, driveScheduler)
+
+    init {
+        dailyLogger.onFlushed = { driveScheduler.onSamplesFlushed() }
+        dailyLogger.onStopped = { driveScheduler.onRecordingStopped() }
+    }
 }

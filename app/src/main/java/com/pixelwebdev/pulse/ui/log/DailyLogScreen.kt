@@ -41,6 +41,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.pixelwebdev.pulse.AppGraph
+import com.pixelwebdev.pulse.data.db.DayAggregate
+import com.pixelwebdev.pulse.data.db.ZoneAggregate
+import com.pixelwebdev.pulse.domain.HeartRateZone
+import com.pixelwebdev.pulse.domain.ZoneTimes
 import com.pixelwebdev.pulse.data.monitor.ChartPoint
 import com.pixelwebdev.pulse.domain.DailyLog
 import com.pixelwebdev.pulse.domain.DayReading
@@ -55,10 +59,15 @@ import com.pixelwebdev.pulse.ui.history.shareCsv
 import com.pixelwebdev.pulse.ui.theme.OrbitronFont
 import com.pixelwebdev.pulse.ui.theme.PulsePalette
 import com.pixelwebdev.pulse.ui.theme.RajdhaniFont
-import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.buffer
+import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -68,27 +77,25 @@ data class DayListItem(
     val stats: DayStats,
 )
 
+data class DayDetailUi(
+    val sampleCount: Int,
+    val stats: DayStats,
+    val chart: List<ChartPoint>,
+)
+
 class DailyLogViewModel(private val graph: AppGraph) : ViewModel() {
-    var days by mutableStateOf<List<DayListItem>>(emptyList())
-        private set
-
-    val age: StateFlow<Int> = graph.settings.settings
-        .map { it.age }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ZoneMath.DEFAULT_AGE)
-
-    init {
-        viewModelScope.launch {
-            graph.database.daily().observeDays().collect { keys ->
-                val maxHr = ZoneMath.maxHeartRate(graph.settings.current().age)
-                days = keys.map { day ->
-                    val readings = graph.database.daily().day(day).map { row ->
-                        DayReading(row.timestamp, row.bpm, RrCodec.decode(row.rr), row.sessionId != null)
-                    }
-                    DayListItem(day, DailyLog.summarize(readings, maxHr))
-                }
-            }
-        }
+    /**
+     * SQL aggregates only. The flow is cold, so it runs while the Log tab is started.
+     * The first list paints immediately. Later invalidations wait out a short burst.
+     */
+    val days: Flow<List<DayListItem>> = combine(
+        graph.database.daily().observeSummary(),
+        graph.database.daily().observeZoneCounts(),
+    ) { days, zones ->
+        days.map { aggregate -> DayListItem(aggregate.day, statsFor(aggregate, zones)) }
     }
+        .debounceExceptFirst(1_500)
+        .flowOn(Dispatchers.Default)
 
     fun exportDay(day: String, onReady: (android.net.Uri) -> Unit) {
         viewModelScope.launch {
@@ -104,14 +111,41 @@ class DailyLogViewModel(private val graph: AppGraph) : ViewModel() {
         }
     }
 
-    fun detail(day: String): StateFlow<List<DayReading>> =
-        graph.database.daily().observeDay(day)
-            .map { rows ->
-                rows.map { row ->
-                    DayReading(row.timestamp, row.bpm, RrCodec.decode(row.rr), row.sessionId != null)
-                }
+    /**
+     * One day, off the main thread. Resting is computed here, when the day is open.
+     * The full row list is not kept for composition. The chart is already downsampled.
+     */
+    fun detail(day: String): Flow<DayDetailUi> = combine(
+        graph.database.daily().observeDay(day),
+        graph.settings.settings.map { ZoneMath.maxHeartRate(it.age) }.distinctUntilChanged(),
+    ) { rows, maxHr -> rows to maxHr }
+        .debounceExceptFirst(1_000)
+        .map { (rows, maxHr) ->
+            val readings = rows.map { row ->
+                DayReading(row.timestamp, row.bpm, RrCodec.decode(row.rr), row.sessionId != null)
             }
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+            val stats = DailyLog.summarize(readings, maxHr)
+            DayDetailUi(stats.sampleCount, stats, downsample(readings))
+        }
+        .flowOn(Dispatchers.Default)
+
+    private fun statsFor(aggregate: DayAggregate, zones: List<ZoneAggregate>): DayStats {
+        var times = ZoneTimes()
+        zones.filter { it.day == aggregate.day }.forEach { row ->
+            val zone = runCatching { HeartRateZone.valueOf(row.zone) }.getOrNull() ?: return@forEach
+            times = times.plus(zone, row.sampleCount * 1_000L)
+        }
+        val recorded = (aggregate.sampleCount - 1).coerceAtLeast(0) * 1_000L
+        return DayStats(
+            recordedMs = recorded,
+            minBpm = aggregate.minBpm,
+            avgBpm = aggregate.avgBpm,
+            maxBpm = aggregate.maxBpm,
+            restingBpm = 0,
+            zones = times,
+            sampleCount = aggregate.sampleCount,
+        )
+    }
 
     companion object {
         fun factory(graph: AppGraph): ViewModelProvider.Factory =
@@ -125,9 +159,10 @@ class DailyLogViewModel(private val graph: AppGraph) : ViewModel() {
 @Composable
 fun DailyLogRoute(graph: AppGraph, onOpen: (String) -> Unit) {
     val viewModel: DailyLogViewModel = viewModel(factory = DailyLogViewModel.factory(graph))
+    val days by viewModel.days.collectAsStateWithLifecycle(emptyList())
     val context = LocalContext.current
     DailyLogScreen(
-        days = viewModel.days,
+        days = days,
         onOpen = onOpen,
         onExportAll = { viewModel.exportAll { uri -> shareCsv(context, uri) } },
     )
@@ -184,7 +219,7 @@ private fun DayCard(item: DayListItem, onClick: () -> Unit) {
             Column(Modifier.weight(1f)) {
                 Text(prettyDay(item.day), color = PulsePalette.text, fontSize = 16.sp)
                 Text(
-                    "${formatElapsed(stats.recordedMs)} recorded  ·  rest ${stats.restingBpm}",
+                    "${formatElapsed(stats.recordedMs)} recorded  ·  ${stats.sampleCount} readings",
                     color = PulsePalette.textMuted,
                     fontSize = 12.sp,
                 )
@@ -200,13 +235,13 @@ private fun DayCard(item: DayListItem, onClick: () -> Unit) {
 @Composable
 fun DayDetailRoute(graph: AppGraph, day: String, onBack: () -> Unit) {
     val viewModel: DailyLogViewModel = viewModel(factory = DailyLogViewModel.factory(graph))
-    val readings by remember(day) { viewModel.detail(day) }.collectAsStateWithLifecycle()
-    val age by viewModel.age.collectAsStateWithLifecycle()
+    val detail by remember(day) { viewModel.detail(day) }.collectAsStateWithLifecycle(
+        DayDetailUi(0, DayStats(0L, 0, 0, 0, 0, ZoneTimes(), 0), emptyList()),
+    )
     val context = LocalContext.current
     DayDetailScreen(
         day = day,
-        readings = readings,
-        maxHr = ZoneMath.maxHeartRate(age),
+        detail = detail,
         onBack = onBack,
         onExport = { viewModel.exportDay(day) { uri -> shareCsv(context, uri) } },
     )
@@ -215,13 +250,12 @@ fun DayDetailRoute(graph: AppGraph, day: String, onBack: () -> Unit) {
 @Composable
 fun DayDetailScreen(
     day: String,
-    readings: List<DayReading>,
-    maxHr: Int,
+    detail: DayDetailUi,
     onBack: () -> Unit,
     onExport: () -> Unit,
 ) {
-    val stats = DailyLog.summarize(readings, maxHr)
-    val chart = remember(readings) { downsample(readings) }
+    val stats = detail.stats
+    val chart = detail.chart
     Column(
         Modifier
             .fillMaxSize()
@@ -233,7 +267,7 @@ fun DayDetailScreen(
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = PulsePalette.text)
             }
             Text(prettyDay(day), color = PulsePalette.text, fontFamily = RajdhaniFont, fontWeight = FontWeight.SemiBold, fontSize = 22.sp, modifier = Modifier.weight(1f))
-            IconButton(onClick = onExport, enabled = readings.isNotEmpty()) {
+            IconButton(onClick = onExport, enabled = detail.sampleCount > 0) {
                 Icon(Icons.Filled.Share, contentDescription = "Export CSV", tint = PulsePalette.cyan)
             }
         }
@@ -285,3 +319,21 @@ private fun downsample(readings: List<DayReading>, maxPoints: Int = 600): List<C
 
 private fun prettyDay(day: String): String =
     LocalDate.parse(day).format(DateTimeFormatter.ofPattern("EEE d MMM yyyy"))
+
+/** First value is immediate. Later values wait until the burst of writes goes quiet. */
+private fun <T> Flow<T>.debounceExceptFirst(windowMs: Long): Flow<T> = channelFlow {
+    var first = true
+    var trailing: kotlinx.coroutines.Job? = null
+    collect { value ->
+        if (first) {
+            first = false
+            send(value)
+        } else {
+            trailing?.cancel()
+            trailing = launch {
+                kotlinx.coroutines.delay(windowMs)
+                send(value)
+            }
+        }
+    }
+}.buffer(Channel.RENDEZVOUS)

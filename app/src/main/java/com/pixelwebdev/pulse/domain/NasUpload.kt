@@ -15,9 +15,10 @@ object NasUpload {
         today: LocalDate,
         daysWithData: Collection<LocalDate>,
         uploadedComplete: Set<LocalDate>,
+        includeOpenDay: Boolean = true,
     ): List<LocalDate> {
         val missed = daysWithData.filter { day -> day < today && day !in uploadedComplete }
-        val partialToday = if (today in daysWithData) listOf(today) else emptyList()
+        val partialToday = if (includeOpenDay && today in daysWithData) listOf(today) else emptyList()
         return (missed + partialToday).distinct().sorted()
     }
 

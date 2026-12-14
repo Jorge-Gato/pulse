@@ -15,6 +15,7 @@ class DailyCsvExportWorker(
         return try {
             val prefs = graph.settings.current()
             if (!prefs.autoExport) return Result.success()
+            graph.dailyLogger.flush()
             graph.dailyExport.catchUp(LocalDate.now())
             if (graph.settings.current().autoExport) {
                 graph.exportScheduler.scheduleNextMidnight()
@@ -24,6 +25,13 @@ class DailyCsvExportWorker(
                     graph.nasSync.sync(LocalDate.now())
                 } catch (_: Exception) {
                     graph.nasScheduler.enqueueNow()
+                }
+            }
+            if (graph.settings.current().driveEnabled) {
+                try {
+                    graph.driveSync.sync(LocalDate.now(), force = true)
+                } catch (_: Exception) {
+                    graph.driveScheduler.enqueueNow(force = true)
                 }
             }
             Result.success()

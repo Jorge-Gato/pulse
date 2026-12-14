@@ -51,8 +51,12 @@ class SecurityFixesTest {
         assertEquals("\"line break\"", CsvSafety.field("line\r\nbreak"))
         assertEquals("\"\"\"=cmd\"", CsvSafety.field("\"=cmd"))
         assertEquals("\"'=1+1\"", CsvSafety.field("=1+1"))
-        assertEquals("\"'+1\"", CsvSafety.field("+1"))
-        assertEquals("\"'-1\"", CsvSafety.field("-1"))
+        assertEquals("\"+1\"", CsvSafety.field("+1"))
+        assertEquals("\"-1\"", CsvSafety.field("-1"))
+        assertEquals("\"-12.5\"", CsvSafety.field("-12.5"))
+        assertEquals("\"72\"", CsvSafety.field("72"))
+        assertEquals("\"'+1+1\"", CsvSafety.field("+1+1"))
+        assertEquals("\"'-1+2\"", CsvSafety.field("-1+2"))
         assertEquals("\"'@sum\"", CsvSafety.field("@sum"))
     }
 

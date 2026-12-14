@@ -102,8 +102,6 @@ interface SessionDao {
     @Query("DELETE FROM sessions WHERE id = :id")
     suspend fun delete(id: Long)
 
-    @Query("SELECT COUNT(*) FROM sessions WHERE source = 'demo'")
-    suspend fun demoCount(): Int
 }
 
 @Dao
@@ -126,6 +124,67 @@ interface DailyDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insert(sample: DailySampleEntity): Long
 
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertAll(samples: List<DailySampleEntity>)
+
     @Query("DELETE FROM daily_samples WHERE day IN (:days)")
     suspend fun deleteDays(days: List<String>)
+
+    @Query(
+        """
+        SELECT day AS day,
+               COUNT(*) AS sampleCount,
+               MIN(bpm) AS minBpm,
+               MAX(bpm) AS maxBpm,
+               CAST(ROUND(AVG(bpm)) AS INTEGER) AS avgBpm,
+               MIN(timestamp) AS startMs,
+               MAX(timestamp) AS endMs
+        FROM daily_samples
+        GROUP BY day
+        ORDER BY day DESC
+        """,
+    )
+    fun observeSummary(): Flow<List<DayAggregate>>
+
+    @Query(
+        """
+        SELECT day AS day, zone AS zone, COUNT(*) AS sampleCount
+        FROM daily_samples
+        GROUP BY day, zone
+        """,
+    )
+    fun observeZoneCounts(): Flow<List<ZoneAggregate>>
+
+    @Query(
+        """
+        SELECT COUNT(*) AS sampleCount,
+               IFNULL(MIN(timestamp), 0) AS startMs,
+               IFNULL(MAX(timestamp), 0) AS endMs
+        FROM daily_samples
+        WHERE day = :day
+        """,
+    )
+    suspend fun totals(day: String): DayTotals
 }
+
+data class DayAggregate(
+    val day: String,
+    val sampleCount: Int,
+    val minBpm: Int,
+    val maxBpm: Int,
+    val avgBpm: Int,
+    val startMs: Long,
+    val endMs: Long,
+)
+
+data class ZoneAggregate(
+    val day: String,
+    val zone: String,
+    val sampleCount: Int,
+)
+
+data class DayTotals(
+    val sampleCount: Int,
+    val startMs: Long,
+    val endMs: Long,
+)

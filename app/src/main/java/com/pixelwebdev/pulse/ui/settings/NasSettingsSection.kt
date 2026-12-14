@@ -14,6 +14,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -52,6 +53,7 @@ fun NasSettingsSection(
     onPasswordCommit: () -> Unit,
     onDomain: (String) -> Unit,
     onUseHomeWifi: () -> Unit,
+    onForgetPassword: () -> Unit,
     onTest: () -> Unit,
 ) {
     Column(Modifier.fillMaxWidth()) {
@@ -85,6 +87,9 @@ fun NasSettingsSection(
             placeholder = if (passwordSaved && password.isEmpty()) "Saved" else null,
             onCommit = onPasswordCommit,
         )
+        if (passwordSaved) {
+            TextButton(onClick = onForgetPassword) { Text("Forget NAS password", color = PulsePalette.cyan) }
+        }
         Spacer(Modifier.height(8.dp))
         NasField("Domain", domain, onDomain, placeholder = "Optional")
         Spacer(Modifier.height(8.dp))

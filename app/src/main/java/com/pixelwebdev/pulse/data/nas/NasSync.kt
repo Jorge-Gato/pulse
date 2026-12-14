@@ -31,7 +31,7 @@ class NasSync(
         }
     }
 
-    suspend fun sync(today: LocalDate) {
+    suspend fun sync(today: LocalDate, includeOpenDay: Boolean = true) {
         val prefs = settings.current()
         if (!prefs.nasEnabled) return
         gateMessage()?.let { message ->
@@ -51,7 +51,7 @@ class NasSync(
         }
         val withData = database.daily().days().mapNotNull { runCatching { LocalDate.parse(it) }.getOrNull() }
         val uploaded = prefs.nasUploadedDays.mapNotNull { runCatching { LocalDate.parse(it) }.getOrNull() }.toSet()
-        val due = NasUpload.daysToUpload(today, withData, uploaded)
+        val due = NasUpload.daysToUpload(today, withData, uploaded, includeOpenDay)
         if (due.isEmpty()) {
             settings.setNasStatus(System.currentTimeMillis(), "Nothing new to upload")
             return

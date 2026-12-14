@@ -15,7 +15,10 @@ class NasUploadWorker(
         return try {
             val prefs = graph.settings.current()
             if (!prefs.nasEnabled) return Result.success()
-            graph.nasSync.sync(LocalDate.now())
+            graph.nasSync.sync(
+                LocalDate.now(),
+                includeOpenDay = inputData.getBoolean(INCLUDE_OPEN_DAY, true),
+            )
             if (inputData.getBoolean(RESCHEDULE_MIDNIGHT, false)) {
                 val latest = graph.settings.current()
                 if (latest.nasEnabled && !latest.autoExport) graph.nasScheduler.scheduleMidnight()
@@ -28,5 +31,6 @@ class NasUploadWorker(
 
     companion object {
         const val RESCHEDULE_MIDNIGHT = "reschedule_midnight"
+        const val INCLUDE_OPEN_DAY = "include_open_day"
     }
 }

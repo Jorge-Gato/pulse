@@ -17,6 +17,9 @@ package com.pixelwebdev.pulse.domain
  * past a well-formed packet with the RR flag clear are ignored.
  */
 object HeartRateParser {
+    /** A reading of 0 is not a heart rate and is dropped. */
+    const val MIN_BPM = 1
+
     /** Readings above this are clamped. 400 is the highest value the 16-bit tests use. */
     const val MAX_BPM = 400
 
@@ -67,6 +70,8 @@ object HeartRateParser {
             3 -> SensorContact.Detected
             else -> SensorContact.Unsupported
         }
+
+        if (rawBpm < MIN_BPM) return null
 
         return HeartRateMeasurement(
             bpm = rawBpm.coerceIn(0, MAX_BPM),

@@ -15,5 +15,7 @@ class PulseApp : Application() {
         graph.exportScheduler.ensureScheduled()
         graph.nasScheduler.ensureScheduled()
         graph.nasWifi.start()
+        graph.driveScheduler.ensureScheduled()
+        graph.driveNetwork.start()
     }
 }

@@ -5,11 +5,14 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import com.pixelwebdev.pulse.MainActivity
@@ -30,12 +33,34 @@ class RecordingService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var observeJob: Job? = null
     private var lastNotifiedAt = 0L
+    private var lastNotifiedBpm: Int? = null
+    private var lastNotifiedKey: String? = null
+
+    private val screenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.action) {
+                Intent.ACTION_SCREEN_OFF -> graph().monitor.setScreenOn(false)
+                Intent.ACTION_SCREEN_ON -> graph().monitor.setScreenOn(true)
+            }
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
         running = true
         graph().recorder.serviceRunning = true
         createChannel()
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_SCREEN_ON)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(screenReceiver, filter, RECEIVER_NOT_EXPORTED)
+        } else {
+            registerReceiver(screenReceiver, filter)
+        }
+        val interactive = getSystemService(PowerManager::class.java)?.isInteractive != false
+        graph().monitor.setScreenOn(interactive)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -111,6 +136,8 @@ class RecordingService : Service() {
 
     override fun onDestroy() {
         observeJob?.cancel()
+        runCatching { unregisterReceiver(screenReceiver) }
+        graph().monitor.setScreenOn(true)
         graph().recorder.serviceRunning = false
         running = false
         logging = false
@@ -125,9 +152,17 @@ class RecordingService : Service() {
         observeJob = scope.launch {
             combine(graph().recorder.workout, graph().monitor.state) { workout, monitor ->
                 workout to monitor
-            }.collect {
+            }.collect { (workout, monitor) ->
+                val bpm = monitor.reading?.bpm
+                val key = "${workout?.phase}:${monitor.connection}:${graph().dailyLogger.active}"
                 val now = System.currentTimeMillis()
-                if (now - lastNotifiedAt >= 1_000L) refreshNotification()
+                val bpmJump = bpm != null && lastNotifiedBpm != null && kotlin.math.abs(bpm - lastNotifiedBpm!!) >= BPM_STEP
+                val stateChanged = key != lastNotifiedKey
+                if (stateChanged || bpmJump || now - lastNotifiedAt >= NOTIFY_INTERVAL_MS) {
+                    lastNotifiedKey = key
+                    lastNotifiedBpm = bpm
+                    refreshNotification()
+                }
             }
         }
     }
@@ -262,6 +297,8 @@ class RecordingService : Service() {
         const val ACTION_LOG = "com.pixelwebdev.pulse.LOG"
         const val ACTION_LOG_STOP = "com.pixelwebdev.pulse.LOG_STOP"
         const val ACTION_LOG_END = "com.pixelwebdev.pulse.LOG_END"
+        private const val NOTIFY_INTERVAL_MS = 20_000L
+        private const val BPM_STEP = 5
 
         @Volatile
         var running: Boolean = false

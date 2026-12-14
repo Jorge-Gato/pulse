@@ -77,10 +77,11 @@ class NasScheduler(
             return
         }
         val hourly = PeriodicWorkRequestBuilder<NasUploadWorker>(1, TimeUnit.HOURS)
+            .setInputData(workDataOf(NasUploadWorker.INCLUDE_OPEN_DAY to false))
             .setConstraints(unmetered())
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
             .build()
-        wm.enqueueUniquePeriodicWork(HOURLY, ExistingPeriodicWorkPolicy.KEEP, hourly)
+        wm.enqueueUniquePeriodicWork(HOURLY, ExistingPeriodicWorkPolicy.UPDATE, hourly)
         enqueueNow()
         if (prefs.autoExport) wm.cancelUniqueWork(MIDNIGHT) else scheduleMidnight()
     }
